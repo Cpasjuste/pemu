@@ -5,6 +5,7 @@
 #include <memory>
 #include <zlib.h>
 #include "skeleton/pemu.h"
+#include "pgen_benchmark.h"
 #include "pgen_config.h"
 #include "pgen_ui_emu.h"
 #include "osd.h"
@@ -184,6 +185,13 @@ void PGENUiEmu::stop() {
 
 void PGENUiEmu::onUpdate() {
     if (!isPaused()) {
+#ifdef PGEN_BENCHMARK
+        if (!pgen::benchmark::beginFrame(vdp_pal ? 50 : 60)) {
+            stop();
+            getUi()->done = true;
+            return;
+        }
+#endif
         // inputs
         //
         // NOTE: Genesis-Plus-GX's input.dev[]/input.pad[] arrays are NOT indexed by
@@ -267,6 +275,10 @@ void PGENUiEmu::onUpdate() {
         }
 
         // genesis frame step
+#ifdef PGEN_BENCHMARK
+        input.pad[0] |= pgen::benchmark::buttons();
+        const auto coreStart = pgen::benchmark::now();
+#endif
         if (system_hw == SYSTEM_MCD) {
             system_frame_scd(0);
         } else if ((system_hw & SYSTEM_PBC) == SYSTEM_MD) {
@@ -275,10 +287,16 @@ void PGENUiEmu::onUpdate() {
             system_frame_sms(0);
         }
 
+#ifdef PGEN_BENCHMARK
+        pgen::benchmark::setCoreTime(pgen::benchmark::now() - coreStart);
+#endif
         // video
         video->unlock();
 
         // audio
+#ifdef PGEN_BENCHMARK
+        const auto synthStart = pgen::benchmark::now();
+#endif
         int samples = audio_update(sound_buffer);
 #if 0
         int queued = audio->getSampleBufferQueued();
@@ -288,8 +306,14 @@ void PGENUiEmu::onUpdate() {
                    samples, queued, capacity, vdp_pal ? 50 : 60);
         }
 #endif
+#ifdef PGEN_BENCHMARK
+        const auto queueStart = pgen::benchmark::now();
+#endif
         getAudio()->play(sound_buffer, samples,
                          vdp_pal ? Audio::SyncMode::LowLatency : Audio::SyncMode::Safe);
+#ifdef PGEN_BENCHMARK
+        pgen::benchmark::setAudioTime(queueStart - synthStart, pgen::benchmark::now() - queueStart);
+#endif
     }
 
     return UiEmu::onUpdate();

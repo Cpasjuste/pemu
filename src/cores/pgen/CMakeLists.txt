@@ -118,6 +118,20 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${PGEN_INC} ${GENESIS_INC})
 target_compile_options(${PROJECT_NAME} PRIVATE ${GENESIS_CFLAGS} ${PGEN_CFLAGS})
 target_link_libraries(${PROJECT_NAME} cross2dui ${GENESIS_LDFLAGS} ${PGEN_LDFLAGS})
 
+option(OPTION_PGEN_BENCHMARK "Record a fixed-length performance trace on Vita" OFF)
+if (PLATFORM_VITA AND OPTION_PGEN_BENCHMARK)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE PGEN_BENCHMARK)
+    target_link_options(${PROJECT_NAME} PRIVATE
+            -Wl,--wrap=vita2d_start_drawing
+            -Wl,--wrap=vita2d_end_drawing
+            -Wl,--wrap=vita2d_wait_rendering_done
+            -Wl,--wrap=vita2d_swap_buffers
+            -Wl,--wrap=SDL_OpenAudioDevice)
+    if (OPTION_CHD)
+        target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=chd_read)
+    endif ()
+endif ()
+
 # include libcross2d targets
 include(${CMAKE_SOURCE_DIR}/external/libcross2d/cmake/targets.cmake)
 
