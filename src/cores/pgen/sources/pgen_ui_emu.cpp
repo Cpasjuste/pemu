@@ -24,6 +24,12 @@ namespace {
     public:
         PGENAudio(int rate, int frames) : SDL2Audio(rate, frames, fillStream) {}
 
+        ~PGENAudio() override {
+            // Stop the SDL callback before destroying the semaphore it signals.
+            pause(1);
+            if (spaceAvailable) SDL_DestroySemaphore(spaceAvailable);
+        }
+
         void play(const void *data, int frames, SyncMode mode) override {
             if (!isAvailable()) return;
             if (isPaused()) pause(0);
@@ -35,22 +41,35 @@ namespace {
                 lock();
                 if (mode != LowLatency || getSampleBufferQueued() < limit) {
                     if (getSampleBuffer()->push((int16_t *) data, samples)) {
+                        waitingForSpace = false;
                         unlock();
                         return;
                     }
                 }
+                waitingForSpace = spaceAvailable != nullptr;
                 unlock();
+                if (spaceAvailable) {
+                    // Bound the wait in case audio output stops delivering callbacks.
+                    if (SDL_SemWaitTimeout(spaceAvailable, 50) >= 0) continue;
+                }
                 c2d_renderer->delayUs(1);
             }
         }
 
     private:
         static void fillStream(void *data, Uint8 *stream, int len) {
-            auto *audio = static_cast<SDL2Audio *>(data);
+            auto *audio = static_cast<PGENAudio *>(static_cast<SDL2Audio *>(data));
             audio->lock();
             pgen::fillAudio(*audio->getSampleBuffer(), reinterpret_cast<int16_t *>(stream), len / sizeof(int16_t));
+            if (audio->waitingForSpace) {
+                audio->waitingForSpace = false;
+                SDL_SemPost(audio->spaceAvailable);
+            }
             audio->unlock();
         }
+
+        SDL_sem *const spaceAvailable = SDL_CreateSemaphore(0);
+        bool waitingForSpace = false;
     };
 
     constexpr uint8_t scanlineAlpha(int row) {
