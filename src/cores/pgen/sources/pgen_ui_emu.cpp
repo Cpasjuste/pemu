@@ -2,8 +2,14 @@
 // Created by cpasjuste on 01/06/18.
 //
 
+#include <memory>
 #include <zlib.h>
 #include "skeleton/pemu.h"
+#ifdef __VITA__
+#include "cross2d/skeleton/stb_image_write.h"
+#endif
+#include "pgen_audio.h"
+#include "pgen_benchmark.h"
 #include "pgen_config.h"
 #include "pgen_ui_emu.h"
 #include "osd.h"
@@ -11,6 +17,141 @@
 extern "C" {
 #include "shared.h"
 }
+
+#ifdef __VITA__
+namespace {
+    class PGENAudio final : public SDL2Audio {
+    public:
+        PGENAudio(int rate, int frames) : SDL2Audio(rate, frames, fillStream) {}
+
+        ~PGENAudio() override {
+            // Stop the SDL callback before destroying the semaphore it signals.
+            pause(1);
+            if (spaceAvailable) SDL_DestroySemaphore(spaceAvailable);
+        }
+
+        void play(const void *data, int frames, SyncMode mode) override {
+            if (!isAvailable()) return;
+            if (isPaused()) pause(0);
+
+            const int samples = pgen::audioQueueLimit(frames, getChannels());
+            // PAL needs two callbacks of headroom to absorb host display pacing jitter.
+            const int limit = pgen::audioQueueLimit(2 * getSamples(), getChannels());
+            while (isAvailable()) {
+                lock();
+                if (mode != LowLatency || getSampleBufferQueued() < limit) {
+                    if (getSampleBuffer()->push((int16_t *) data, samples)) {
+                        waitingForSpace = false;
+                        unlock();
+                        return;
+                    }
+                }
+                waitingForSpace = spaceAvailable != nullptr;
+                unlock();
+                if (spaceAvailable) {
+                    // Bound the wait in case audio output stops delivering callbacks.
+                    if (SDL_SemWaitTimeout(spaceAvailable, 50) >= 0) continue;
+                }
+                c2d_renderer->delayUs(1);
+            }
+        }
+
+    private:
+        static void fillStream(void *data, Uint8 *stream, int len) {
+            auto *audio = static_cast<PGENAudio *>(static_cast<SDL2Audio *>(data));
+            audio->lock();
+            pgen::fillAudio(*audio->getSampleBuffer(), reinterpret_cast<int16_t *>(stream), len / sizeof(int16_t));
+            if (audio->waitingForSpace) {
+                audio->waitingForSpace = false;
+                SDL_SemPost(audio->spaceAvailable);
+            }
+            audio->unlock();
+        }
+
+        SDL_sem *const spaceAvailable = SDL_CreateSemaphore(0);
+        bool waitingForSpace = false;
+    };
+
+    constexpr uint8_t scanlineAlpha(int row) {
+        return row % 2 == 0 ? 0 : 80;
+    }
+
+    static_assert(scanlineAlpha(0) == 0 && scanlineAlpha(1) > 0 && scanlineAlpha(2) == 0,
+                  "Scanlines need one transparent and one dark texel per video row");
+
+    class PGENVideo final : public C2DUIVideo {
+    public:
+        using C2DUIVideo::C2DUIVideo;
+
+        void setScanline(bool enabled) {
+            scanlineEnabled = enabled;
+            updateScanline();
+        }
+
+        void updateScaling(bool vertical, bool flip) override {
+            C2DUIVideo::updateScaling(vertical, flip);
+            updateScanline();
+        }
+
+        int save(const std::string &path) override {
+            const auto rect = getTextureRect();
+            if (!m_pixels || rect.width <= 0 || rect.height <= 0) return 0;
+
+            std::vector<uint8_t> rgb(static_cast<size_t>(rect.width) * rect.height * 3);
+            auto *out = rgb.data();
+            // The Vita video texture pitch reflects its backing storage, including cropped columns.
+            for (int y = 0; y < rect.height; ++y) {
+                const auto *row = reinterpret_cast<const uint16_t *>(m_pixels + (rect.top + y) * m_pitch)
+                    + rect.left;
+                for (int x = 0; x < rect.width; ++x) {
+                    const unsigned red = row[x] >> 11;
+                    const unsigned green = (row[x] >> 5) & 63;
+                    const unsigned blue = row[x] & 31;
+                    *out++ = (red << 3) | (red >> 2);
+                    *out++ = (green << 2) | (green >> 4);
+                    *out++ = (blue << 3) | (blue >> 2);
+                }
+            }
+            return stbi_write_png(path.c_str(), rect.width, rect.height, 3, rgb.data(), rect.width * 3);
+        }
+
+    private:
+        void updateScanline() {
+            const auto size = getSize();
+            const int rows = getTextureRect().height;
+            const int textureRows = getTextureSize().y;
+            // Below 2x, the output cannot show both halves of each source row.
+            if (!scanlineEnabled || rows <= 0 || rows > textureRows || getScale().y < 2.0f) {
+                if (scanline) scanline->setVisibility(Visibility::Hidden);
+                return;
+            }
+
+            if (!scanline) {
+                auto mask = std::make_unique<C2DTexture>(Vector2i{1, 2 * textureRows});
+                if (!mask->available) return;
+                mask->setFilter(Texture::Filter::Point);
+                mask->setFillColor(Color::Black);
+                uint8_t *pixels;
+                int pitch;
+                mask->lock(&pixels, &pitch);
+                for (int row = 0; row < 2 * textureRows; ++row) {
+                    pixels[row * pitch + 3] = scanlineAlpha(row);
+                }
+                mask->unlock();
+                scanline = mask.release();
+                add(scanline);
+            }
+
+            scanline->setTextureRect({0, 0, 1, 2 * rows});
+            scanline->setSize(size);
+            scanline->setVisibility(Visibility::Visible);
+        }
+
+        C2DTexture *scanline = nullptr;
+        bool scanlineEnabled = false;
+    };
+}
+#endif
 
 static short sound_buffer[2048];
 
@@ -60,7 +201,11 @@ int PGENUiEmu::load(const ss_api::Game &game) {
 
     // video init
     memset(&bitmap, 0, sizeof(bitmap));
+#ifdef __VITA__
+    addVideo(new PGENVideo(getUi(), &bitmap.data, &bitmap.pitch, {512, 512}));
+#else
     addVideo(&bitmap.data, &bitmap.pitch, {512, 512});
+#endif
 
     // load rom
     std::string path = game.romsPath + game.path;
@@ -77,7 +222,11 @@ int PGENUiEmu::load(const ss_api::Game &game) {
 
     // audio init
     targetFps = vdp_pal ? 50 : 60;
+#ifdef __VITA__
+    addAudio(new PGENAudio(48000, vdp_pal ? 966 : 801));
+#else
     addAudio(48000, vdp_pal ? 966 : 801);
+#endif
     audio_init(audio->getSampleRate(), targetFps);
 
     // game gear "special" resolution handling
@@ -101,6 +250,14 @@ int PGENUiEmu::load(const ss_api::Game &game) {
     return UiEmu::load(game);
 }
 
+#ifdef __VITA__
+void PGENUiEmu::resume() {
+    auto option = getUi()->getConfig()->get(PGENConfig::SCANLINE, true);
+    static_cast<PGENVideo *>(video)->setScanline(option->getArrayIndex() != 0);
+    UiEmu::resume();
+}
+#endif
+
 void PGENUiEmu::stop() {
     saveBram();
     saveSram();
@@ -110,6 +267,15 @@ void PGENUiEmu::stop() {
 
 void PGENUiEmu::onUpdate() {
     if (!isPaused()) {
+#ifdef PGEN_BENCHMARK
+        if (!pgen::benchmark::beginFrame(vdp_pal ? 50 : 60)) {
+            pause();
+            pgen::benchmark::verifyState(getUi());
+            stop();
+            getUi()->done = true;
+            return;
+        }
+#endif
         // inputs
         //
         // NOTE: Genesis-Plus-GX's input.dev[]/input.pad[] arrays are NOT indexed by
@@ -193,6 +359,10 @@ void PGENUiEmu::onUpdate() {
         }
 
         // genesis frame step
+#ifdef PGEN_BENCHMARK
+        input.pad[0] = pgen::benchmark::buttons(input.pad[0]);
+        const auto coreStart = pgen::benchmark::now();
+#endif
         if (system_hw == SYSTEM_MCD) {
             system_frame_scd(0);
         } else if ((system_hw & SYSTEM_PBC) == SYSTEM_MD) {
@@ -201,10 +371,16 @@ void PGENUiEmu::onUpdate() {
             system_frame_sms(0);
         }
 
+#ifdef PGEN_BENCHMARK
+        pgen::benchmark::setCoreTime(pgen::benchmark::now() - coreStart);
+#endif
         // video
         video->unlock();
 
         // audio
+#ifdef PGEN_BENCHMARK
+        const auto synthStart = pgen::benchmark::now();
+#endif
         int samples = audio_update(sound_buffer);
 #if 0
         int queued = audio->getSampleBufferQueued();
@@ -214,8 +390,15 @@ void PGENUiEmu::onUpdate() {
                    samples, queued, capacity, vdp_pal ? 50 : 60);
         }
 #endif
+#ifdef PGEN_BENCHMARK
+        const auto queueStart = pgen::benchmark::now();
+#endif
         getAudio()->play(sound_buffer, samples,
                          vdp_pal ? Audio::SyncMode::LowLatency : Audio::SyncMode::Safe);
+#ifdef PGEN_BENCHMARK
+        pgen::benchmark::setAudioTime(queueStart - synthStart, pgen::benchmark::now() - queueStart);
+        pgen::benchmark::recordOutput(sound_buffer, samples);
+#endif
     }
 
     return UiEmu::onUpdate();

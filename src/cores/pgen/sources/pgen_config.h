@@ -7,10 +7,14 @@
 
 #include "skeleton/pemu_config.h"
 #include "osd.h"
+#include "pgen_turbo.h"
 
 class PGENConfig final : public PEMUConfig {
 public:
     static constexpr int TURBO_FIRST = CFG_ID_ROMS + 1;
+#ifdef __VITA__
+    static constexpr int SCANLINE = TURBO_FIRST + sizeof(pgen::turboButtons);
+#endif
 
     PGENConfig(Renderer *renderer, int version);
 

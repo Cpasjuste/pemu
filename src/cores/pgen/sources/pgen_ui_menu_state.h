@@ -13,6 +13,8 @@ class PGENUIStateMenu : public pemu::UiMenuState {
 public:
     explicit PGENUIStateMenu(pemu::UiMain *ui) : pemu::UiMenuState(ui) {};
 
+    std::string getStateSaveName(const ss_api::Game &game) override { return game.path; }
+
     bool loadStateCore(const char *path) override;
 
     bool saveStateCore(const char *path) override;

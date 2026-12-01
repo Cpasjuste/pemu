@@ -21,6 +21,8 @@ namespace pemu {
 
         UiMain *getUi() { return ui; };
 
+        virtual std::string getStateSaveName(const ss_api::Game &game);
+
         virtual bool loadStateCore(const char *path) { return false; };
 
         virtual bool saveStateCore(const char *path) { return false; };
