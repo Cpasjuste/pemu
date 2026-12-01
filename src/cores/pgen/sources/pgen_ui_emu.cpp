@@ -5,6 +5,7 @@
 #include <memory>
 #include <zlib.h>
 #include "skeleton/pemu.h"
+#include "pgen_audio.h"
 #include "pgen_benchmark.h"
 #include "pgen_config.h"
 #include "pgen_ui_emu.h"
@@ -16,6 +17,38 @@ extern "C" {
 
 #ifdef __VITA__
 namespace {
+    class PGENAudio final : public SDL2Audio {
+    public:
+        PGENAudio(int rate, int frames) : SDL2Audio(rate, frames, fillStream) {}
+
+        void play(const void *data, int frames, SyncMode mode) override {
+            if (!isAvailable()) return;
+            if (isPaused()) pause(0);
+
+            const int samples = pgen::audioQueueLimit(frames, getChannels());
+            const int limit = pgen::audioQueueLimit(getSamples(), getChannels());
+            while (isAvailable()) {
+                lock();
+                if (mode != LowLatency || getSampleBufferQueued() < limit) {
+                    if (getSampleBuffer()->push((int16_t *) data, samples)) {
+                        unlock();
+                        return;
+                    }
+                }
+                unlock();
+                c2d_renderer->delayUs(1);
+            }
+        }
+
+    private:
+        static void fillStream(void *data, Uint8 *stream, int len) {
+            auto *audio = static_cast<SDL2Audio *>(data);
+            audio->lock();
+            pgen::fillAudio(*audio->getSampleBuffer(), reinterpret_cast<int16_t *>(stream), len / sizeof(int16_t));
+            audio->unlock();
+        }
+    };
+
     constexpr uint8_t scanlineAlpha(int row) {
         return row % 2 == 0 ? 0 : 80;
     }
@@ -144,7 +177,11 @@ int PGENUiEmu::load(const ss_api::Game &game) {
 
     // audio init
     targetFps = vdp_pal ? 50 : 60;
+#ifdef __VITA__
+    addAudio(new PGENAudio(48000, vdp_pal ? 966 : 801));
+#else
     addAudio(48000, vdp_pal ? 966 : 801);
+#endif
     audio_init(audio->getSampleRate(), targetFps);
 
     // game gear "special" resolution handling
