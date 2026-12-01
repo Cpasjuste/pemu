@@ -10,6 +10,8 @@
 
 class PGENConfig final : public PEMUConfig {
 public:
+    static constexpr int TURBO_FIRST = CFG_ID_ROMS + 1;
+
     PGENConfig(Renderer *renderer, int version);
 
     std::vector<int> getCoreHiddenOptionToEnable() override {
@@ -26,6 +28,11 @@ public:
             ".mdx", ".sms", ".gg", ".sg", ".68k",
             ".cue", ".chd", ".iso"
         };
+    }
+
+private:
+    std::string getGameConfigName(const ss_api::Game &game, const std::string &) override {
+        return std::to_string(game.system.id) + "_" + game.path;
     }
 };
 

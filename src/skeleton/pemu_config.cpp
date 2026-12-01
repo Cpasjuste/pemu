@@ -182,7 +182,10 @@ bool PEMUConfig::loadGame(const Game &game) {
     delete (p_game_config);
 
     // create game configuration
-    std::string path = p_renderer->getIo()->getDataPath() + "configs/" + Utility::removeExt(game.path) + ".cfg";
+    const auto configDir = p_renderer->getIo()->getDataPath() + "configs/";
+    const auto legacyName = Utility::removeExt(game.path);
+    const auto configName = getGameConfigName(game, legacyName);
+    const auto path = configDir + configName + ".cfg";
     p_game_config = new Config(getName() + "_GAME", path, getAppVersion());
 
     // copy game emulation config section from main config for default options
@@ -199,7 +202,11 @@ bool PEMUConfig::loadGame(const Game &game) {
     p_game_config->addGroup(group);
 #endif
 
-    p_game_config->load();
+    if (configName != legacyName && !p_renderer->getIo()->exist(path)) {
+        p_game_config->load(configDir + legacyName + ".cfg");
+    } else {
+        p_game_config->load();
+    }
 
     return true;
 }

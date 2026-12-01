@@ -6,6 +6,7 @@
 #define PGEN_UI_EMU_H
 
 #include <string>
+#include "pgen_turbo.h"
 
 class PGENUiEmu : public pemu::UiEmu {
 public:
@@ -29,6 +30,8 @@ private:
     void loadSram();
 
     void saveSram();
+
+    std::array<pgen::TurboButton, sizeof(pgen::turboButtons)> turbo;
 };
 
 #endif //PGEN_UI_EMU_H

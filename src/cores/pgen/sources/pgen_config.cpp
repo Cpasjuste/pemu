@@ -4,6 +4,7 @@
 
 #include "skeleton/pemu.h"
 #include "pgen_config.h"
+#include "pgen_turbo.h"
 
 using namespace c2d;
 using namespace pemu;
@@ -13,6 +14,16 @@ PGENConfig::PGENConfig(Renderer *renderer, const int version) : PEMUConfig(rende
 
     // no need for auto-scaling mode
     getOption(EMU_SCALING_MODE)->setArray({"ASPECT", "INTEGER"}, 0);
+
+    std::vector<std::string> turboSpeeds{"OFF"};
+    for (size_t i = 1; i < pgen::turboRates.size(); ++i) {
+        turboSpeeds.push_back(std::to_string(pgen::turboRates[i]) + " HZ");
+    }
+    int turboOption = TURBO_FIRST;
+    const auto gamepad = getGroup(GAMEPAD);
+    for (char button : pgen::turboButtons) {
+        gamepad->addOption({std::string("TURBO_") + button, turboSpeeds, 0, turboOption++});
+    }
 
     // "romlist.cpp" (RomList::build) will also reload config, but we need new roms paths
     PEMUConfig::load();

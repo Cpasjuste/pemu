@@ -150,7 +150,7 @@ UiMenu::UiMenu(UiMain *uiMain) : SkinnedRectangle(uiMain, {"OPTIONS_MENU"}) {
 void UiMenu::load(bool isGame) {
     isRomMenu = isGame;
     isEmuRunning = ui->getUiEmu()->isVisible();
-    Game game = ui->getUiRomList()->getSelection();
+    const Game game = isEmuRunning ? ui->getUiEmu()->getCurrentGame() : ui->getUiRomList()->getSelection();
 
     if (isRomMenu) {
         ui->getConfig()->loadGame(game);

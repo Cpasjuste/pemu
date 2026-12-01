@@ -4,6 +4,7 @@
 
 #include <zlib.h>
 #include "skeleton/pemu.h"
+#include "pgen_config.h"
 #include "pgen_ui_emu.h"
 #include "osd.h"
 
@@ -33,6 +34,7 @@ PGENUiEmu::PGENUiEmu(UiMain *ui) : UiEmu(ui) {
 
 int PGENUiEmu::load(const ss_api::Game &game) {
     currentGame = game;
+    turbo = {};
     getUi()->getUiProgressBox()->setTitle(game.name);
     getUi()->getUiProgressBox()->setMessage("Please wait...");
     getUi()->getUiProgressBox()->setProgress(0);
@@ -151,6 +153,21 @@ void PGENUiEmu::onUpdate() {
                     break;
                 default:
                     break;
+            }
+        }
+
+        if (input.dev[0] == DEVICE_PAD3B || input.dev[0] == DEVICE_PAD6B) {
+            static constexpr uint16_t masks[] = {INPUT_A, INPUT_B, INPUT_C, INPUT_X, INPUT_Y, INPUT_Z};
+            static_assert(sizeof(masks) / sizeof(masks[0]) == sizeof(pgen::turboButtons), "Turbo button count");
+            auto &pad = input.pad[0];
+            const auto cfg = getUi()->getConfig();
+            for (size_t i = 0; i < turbo.size(); ++i) {
+                const auto index = static_cast<unsigned>(cfg->get(PGENConfig::TURBO_FIRST + static_cast<int>(i), true)
+                    ->getArrayIndex());
+                const auto rate = index < pgen::turboRates.size() ? pgen::turboRates[index] : 0;
+                if (!turbo[i].update((pad & masks[i]) != 0, rate, vdp_pal ? 50 : 60)) {
+                    pad &= ~masks[i];
+                }
             }
         }
 
