@@ -143,6 +143,11 @@ namespace pemu {
 
         virtual std::vector<int> getCoreHiddenOptionToEnable() { return {}; }
 
+    protected:
+        virtual std::string getGameConfigName(const ss_api::Game &, const std::string &legacyName) {
+            return legacyName;
+        }
+
     private:
         Config *p_game_config = nullptr;
         c2d::Renderer *p_renderer = nullptr;
