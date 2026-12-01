@@ -2,6 +2,7 @@
 // Created by cpasjuste on 01/06/18.
 //
 
+#include <memory>
 #include <zlib.h>
 #include "skeleton/pemu.h"
 #include "pgen_config.h"
@@ -11,6 +12,67 @@
 extern "C" {
 #include "shared.h"
 }
+
+#ifdef __VITA__
+namespace {
+    constexpr uint8_t scanlineAlpha(int row) {
+        return row % 2 == 0 ? 0 : 80;
+    }
+
+    static_assert(scanlineAlpha(0) == 0 && scanlineAlpha(1) > 0 && scanlineAlpha(2) == 0,
+                  "Scanlines need one transparent and one dark texel per video row");
+
+    class PGENVideo final : public C2DUIVideo {
+    public:
+        using C2DUIVideo::C2DUIVideo;
+
+        void setScanline(bool enabled) {
+            scanlineEnabled = enabled;
+            updateScanline();
+        }
+
+        void updateScaling(bool vertical, bool flip) override {
+            C2DUIVideo::updateScaling(vertical, flip);
+            updateScanline();
+        }
+
+    private:
+        void updateScanline() {
+            const auto size = getSize();
+            const int rows = getTextureRect().height;
+            const int textureRows = getTextureSize().y;
+            // Below 2x, the output cannot show both halves of each source row.
+            if (!scanlineEnabled || rows <= 0 || rows > textureRows || getScale().y < 2.0f) {
+                if (scanline) scanline->setVisibility(Visibility::Hidden);
+                return;
+            }
+
+            if (!scanline) {
+                auto mask = std::make_unique<C2DTexture>(Vector2i{1, 2 * textureRows});
+                if (!mask->available) return;
+                mask->setFilter(Texture::Filter::Point);
+                mask->setFillColor(Color::Black);
+                uint8_t *pixels;
+                int pitch;
+                mask->lock(&pixels, &pitch);
+                for (int row = 0; row < 2 * textureRows; ++row) {
+                    pixels[row * pitch + 3] = scanlineAlpha(row);
+                }
+                mask->unlock();
+                scanline = mask.release();
+                add(scanline);
+            }
+
+            scanline->setTextureRect({0, 0, 1, 2 * rows});
+            scanline->setSize(size);
+            scanline->setVisibility(Visibility::Visible);
+        }
+
+        C2DTexture *scanline = nullptr;
+        bool scanlineEnabled = false;
+    };
+}
+#endif
 
 static short sound_buffer[2048];
 
@@ -60,7 +122,11 @@ int PGENUiEmu::load(const ss_api::Game &game) {
 
     // video init
     memset(&bitmap, 0, sizeof(bitmap));
+#ifdef __VITA__
+    addVideo(new PGENVideo(getUi(), &bitmap.data, &bitmap.pitch, {512, 512}));
+#else
     addVideo(&bitmap.data, &bitmap.pitch, {512, 512});
+#endif
 
     // load rom
     std::string path = game.romsPath + game.path;
@@ -100,6 +166,14 @@ int PGENUiEmu::load(const ss_api::Game &game) {
 
     return UiEmu::load(game);
 }
+
+#ifdef __VITA__
+void PGENUiEmu::resume() {
+    auto option = getUi()->getConfig()->get(PGENConfig::SCANLINE, true);
+    static_cast<PGENVideo *>(video)->setScanline(option->getArrayIndex() != 0);
+    UiEmu::resume();
+}
+#endif
 
 void PGENUiEmu::stop() {
     saveBram();
