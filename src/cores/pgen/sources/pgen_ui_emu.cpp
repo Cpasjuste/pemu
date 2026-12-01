@@ -316,7 +316,7 @@ void PGENUiEmu::onUpdate() {
 
         // genesis frame step
 #ifdef PGEN_BENCHMARK
-        input.pad[0] |= pgen::benchmark::buttons();
+        input.pad[0] = pgen::benchmark::buttons(input.pad[0]);
         const auto coreStart = pgen::benchmark::now();
 #endif
         if (system_hw == SYSTEM_MCD) {
@@ -353,6 +353,7 @@ void PGENUiEmu::onUpdate() {
                          vdp_pal ? Audio::SyncMode::LowLatency : Audio::SyncMode::Safe);
 #ifdef PGEN_BENCHMARK
         pgen::benchmark::setAudioTime(queueStart - synthStart, pgen::benchmark::now() - queueStart);
+        pgen::benchmark::recordOutput(sound_buffer, samples);
 #endif
     }
 

@@ -3,6 +3,7 @@
 #ifdef PGEN_BENCHMARK
 #include <atomic>
 #include <cstdio>
+#include <zlib.h>
 #include "skeleton/pemu.h"
 #include "osd.h"
 extern "C" {
@@ -18,6 +19,8 @@ namespace {
         unsigned render = 0, gpuWait = 0, swap = 0, presents = 0;
         unsigned chdTime = 0, chdReads = 0, audioUnderruns = 0;
         unsigned m68k = 0, s68k = 0, svp = 0, vdp = 0;
+        uint32_t videoCrc = 0, audioCrc = 0;
+        unsigned width = 0, height = 0, audioSamples = 0;
     };
 
     Frame frames[measuredFrames];
@@ -26,6 +29,19 @@ namespace {
     uint64_t previousStart = 0, renderStart = 0;
     std::atomic<unsigned> underruns{0};
     SDL_AudioCallback originalCallback = nullptr;
+    uint16_t inputTape[warmupFrames + measuredFrames];
+    bool hasTape = false, checksums = false;
+
+    void readBenchmarkInputs() {
+        if (auto *file = std::fopen("ux0:/data/pgen/benchmark-input.u16", "rb")) {
+            hasTape = std::fread(inputTape, sizeof(inputTape), 1, file) == 1 && std::fgetc(file) == EOF;
+            std::fclose(file);
+        }
+        if (auto *file = std::fopen("ux0:/data/pgen/benchmark-checksums", "rb")) {
+            checksums = hasTape;
+            std::fclose(file);
+        }
+    }
 
 #ifdef PGEN_CORE_PROFILE
     template <typename Arg>
@@ -56,19 +72,23 @@ namespace {
         FILE *file = std::fopen("ux0:/data/pgen/benchmark.csv", "wb");
         if (!file) return;
         std::fputs("frame,fps,interval_us,core_us,audio_synth_us,audio_queue_us,render_us,gpu_wait_us,"
-                   "swap_us,presents,chd_us,chd_reads,audio_underruns,m68k_us,s68k_us,svp_us,vdp_us\n", file);
+                   "swap_us,presents,chd_us,chd_reads,audio_underruns,m68k_us,s68k_us,svp_us,vdp_us,"
+                   "video_crc32,audio_crc32,width,height,audio_samples\n", file);
         for (unsigned i = 0; i < measuredFrames; ++i) {
             const auto &f = frames[i];
-            std::fprintf(file, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", i + warmupFrames + 1,
+            std::fprintf(file, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                         i + warmupFrames + 1,
                          fps, f.interval, f.core, f.audioSynth, f.audioQueue, f.render,
                          f.gpuWait, f.swap, f.presents, f.chdTime, f.chdReads, f.audioUnderruns,
-                         f.m68k, f.s68k, f.svp, f.vdp);
+                         f.m68k, f.s68k, f.svp, f.vdp, f.videoCrc, f.audioCrc,
+                         f.width, f.height, f.audioSamples);
         }
         std::fclose(file);
     }
 }
 
 bool pgen::benchmark::beginFrame(unsigned fps) {
+    if (frameNumber == 0) readBenchmarkInputs();
     const uint64_t time = now();
     current.audioUnderruns = underruns.exchange(0, std::memory_order_relaxed);
     if (frameNumber > warmupFrames) {
@@ -85,15 +105,16 @@ bool pgen::benchmark::beginFrame(unsigned fps) {
     return true;
 }
 
-uint16_t pgen::benchmark::buttons() {
+uint16_t pgen::benchmark::buttons(uint16_t actual) {
+    if (hasTape) return inputTape[frameNumber - 1];
     switch (frameNumber) {
         case 120:
         case 240:
         case 360:
         case 480:
-            return INPUT_START;
+            return actual | INPUT_START;
         default:
-            return 0;
+            return actual;
     }
 }
 
@@ -104,6 +125,18 @@ void pgen::benchmark::setCoreTime(uint64_t us) {
 void pgen::benchmark::setAudioTime(uint64_t synthUs, uint64_t queueUs) {
     current.audioSynth = synthUs;
     current.audioQueue = queueUs;
+}
+
+void pgen::benchmark::recordOutput(const short *audio, unsigned samples) {
+    if (!checksums || frameNumber <= warmupFrames) return;
+
+    current.width = bitmap.viewport.w;
+    current.height = bitmap.viewport.h;
+    current.audioSamples = samples;
+    for (unsigned row = 0; row < current.height; ++row) {
+        current.videoCrc = crc32(current.videoCrc, bitmap.data + row * bitmap.pitch, current.width * 2);
+    }
+    current.audioCrc = crc32(0, reinterpret_cast<const uint8_t *>(audio), samples * 2 * sizeof(*audio));
 }
 
 void pgen::benchmark::verifyState(pemu::UiMain *ui) {
