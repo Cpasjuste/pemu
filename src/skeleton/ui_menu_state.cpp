@@ -43,10 +43,21 @@ public:
             texture = nullptr;
         }
 
-        exist = ui->getIo()->exist(path);
+        const auto io = ui->getIo();
+        loadPath = path;
+        auto preview = shot;
+        if (!io->exist(loadPath)) {
+            if (io->exist(path + ".bak")) {
+                loadPath = path + ".bak";
+            } else {
+                loadPath = legacyPath;
+                preview = legacyShot;
+            }
+        }
+        exist = io->exist(loadPath);
         if (exist) {
-            if (ui->getIo()->exist(shot)) {
-                texture = new C2DTexture(shot);
+            if (io->exist(preview)) {
+                texture = new C2DTexture(preview);
                 if (texture->available) {
                     float tex_scaling = std::min(
                             getSize().x / (float) texture->getTextureRect().width,
@@ -71,27 +82,35 @@ public:
     }
 
     void setRom(const ss_api::Game &game) {
-        memset(path, 0, MAX_PATH);
-        memset(shot, 0, MAX_PATH);
-        snprintf(path, 1023, "%ssaves/%s-%i.state",
-                 ui->getIo()->getDataPath().c_str(), Utility::removeExt(game.path).c_str(), id);
-        snprintf(shot, 1023, "%ssaves/%s-%i.png",
-                 ui->getIo()->getDataPath().c_str(), Utility::removeExt(game.path).c_str(), id);
+        const auto directory = ui->getIo()->getDataPath() + "saves/";
+        const auto suffix = "-" + std::to_string(id);
+        const auto name = ui->getUiStateMenu()->getStateSaveName(game);
+        const auto legacyName = Utility::removeExt(game.path);
+        path = directory + name + suffix + ".state";
+        shot = directory + name + suffix + ".png";
+        legacyPath = directory + legacyName + suffix + ".state";
+        legacyShot = directory + legacyName + suffix + ".png";
 
         loadTexture();
     }
 
-    void loadState() {
-        printf("StateLoad: %s\n", path);
-        ui->getUiStateMenu()->loadStateCore(path);
+    bool loadState() {
+        const bool ok = ui->getUiStateMenu()->loadStateCore(loadPath.c_str());
+        printf("StateLoad: %s [%s]\n", loadPath.c_str(), ok ? "OK" : "FAILED");
+        if (!ok) ui->getUiStatusBox()->show("COULD NOT LOAD SAVE STATE");
+        return ok;
     }
 
-    void saveState() {
-        printf("StateSave: %s\n", path);
-        if (ui->getUiStateMenu()->saveStateCore(path)) {
+    bool saveState() {
+        const bool ok = ui->getUiStateMenu()->saveStateCore(path.c_str());
+        printf("StateSave: %s [%s]\n", path.c_str(), ok ? "OK" : "FAILED");
+        if (ok) {
             ui->getUiEmu()->getVideo()->save(shot);
             loadTexture();
+        } else {
+            ui->getUiStatusBox()->show("COULD NOT WRITE SAVE STATE");
         }
+        return ok;
     }
 
     UiMain *ui;
@@ -102,8 +121,7 @@ public:
     Color outlineColor;
     Color outlineColorSelected;
 
-    char path[1024]{};
-    char shot[1024]{};
+    std::string path, shot, legacyPath, legacyShot, loadPath;
     bool exist = false;
     int id = 0;
 };
@@ -135,7 +153,7 @@ public:
     }
 
     void setSelection(int idx) {
-        if (idx < 0 || idx > STATES_COUNT) {
+        if (idx < 0 || idx >= STATES_COUNT) {
             return;
         }
 
@@ -197,14 +215,20 @@ UiMenuState::UiMenuState(UiMain *u) : SkinnedRectangle(u, {"STATES_MENU"}) {
     UiMenuState::setVisibility(Visibility::Hidden);
 }
 
+std::string UiMenuState::getStateSaveName(const Game &game) {
+    return Utility::removeExt(game.path);
+}
+
 void UiMenuState::setVisibility(c2d::Visibility visibility, bool tweenPlay) {
     if (ui->getUiRomList() && ui->getUiRomList()->isVisible()) {
         ui->getUiRomList()->getBlur()->setVisibility(visibility, true);
     }
     if (ui->getUiEmu() && visibility == Visibility::Visible) {
-        title->setString(ui->getUiRomList()->getSelection().name);
+        const auto game = ui->getUiEmu()->isVisible()
+            ? ui->getUiEmu()->getCurrentGame() : ui->getUiRomList()->getSelection();
+        title->setString(game.name);
         for (auto &state: uiStateList->states) {
-            state->setRom(ui->getUiRomList()->getSelection());
+            state->setRom(game);
         }
         uiStateList->setSelection(0);
     }
@@ -230,17 +254,12 @@ bool UiMenuState::onInput(c2d::Input::Player *players) {
                 int res = ui->getUiMessageBox()->show(
                         state->bottom_text->getString(),
                         "PRESS FIRE2 TO CANCEL", "LOAD", "SAVE");
-                if (res == MessageBox::LEFT) {
-                    state->loadState();
-                    setVisibility(Visibility::Hidden);
-                    ui->getUiEmu()->resume();
-                } else if (res == MessageBox::RIGHT) {
-                    state->saveState();
+                if ((res == MessageBox::LEFT && state->loadState()) ||
+                    (res == MessageBox::RIGHT && state->saveState())) {
                     setVisibility(Visibility::Hidden);
                     ui->getUiEmu()->resume();
                 }
-            } else {
-                state->saveState();
+            } else if (state->saveState()) {
                 setVisibility(Visibility::Hidden);
                 ui->getUiEmu()->resume();
             }
@@ -250,7 +269,7 @@ bool UiMenuState::onInput(c2d::Input::Player *players) {
                 UiState *state = uiStateList->getSelection();
                 if (state->exist) {
                     ui->getConfig()->loadGame(game);
-                    ui->getUiEmu()->load(game);
+                    if (ui->getUiEmu()->load(game) < 0) return true;
                     state->loadState();
                     setVisibility(Visibility::Hidden);
                     return true;
