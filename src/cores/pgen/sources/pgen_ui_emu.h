@@ -17,6 +17,10 @@ public:
 private:
     void stop() override;
 
+#ifdef __VITA__
+    void resume() override;
+#endif
+
     void onUpdate() override;
 
     void resizeVideo(bool isGameGear = false);

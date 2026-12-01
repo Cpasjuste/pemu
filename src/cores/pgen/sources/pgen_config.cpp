@@ -4,7 +4,6 @@
 
 #include "skeleton/pemu.h"
 #include "pgen_config.h"
-#include "pgen_turbo.h"
 
 using namespace c2d;
 using namespace pemu;
@@ -14,6 +13,11 @@ PGENConfig::PGENConfig(Renderer *renderer, const int version) : PEMUConfig(rende
 
     // no need for auto-scaling mode
     getOption(EMU_SCALING_MODE)->setArray({"ASPECT", "INTEGER"}, 0);
+
+#ifdef __VITA__
+    getGroup(EMULATION)->addOption({"SCANLINE", {"OFF", "ON"}, 0, SCANLINE})
+        ->setComment("APPLIES AFTER RESUMING AT 2X VERTICAL SCALE OR HIGHER");
+#endif
 
     std::vector<std::string> turboSpeeds{"OFF"};
     for (size_t i = 1; i < pgen::turboRates.size(); ++i) {
