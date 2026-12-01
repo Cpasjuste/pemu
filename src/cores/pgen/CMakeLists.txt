@@ -119,6 +119,7 @@ target_compile_options(${PROJECT_NAME} PRIVATE ${GENESIS_CFLAGS} ${PGEN_CFLAGS})
 target_link_libraries(${PROJECT_NAME} cross2dui ${GENESIS_LDFLAGS} ${PGEN_LDFLAGS})
 
 option(OPTION_PGEN_BENCHMARK "Record a fixed-length performance trace on Vita" OFF)
+option(OPTION_PGEN_CORE_PROFILE "Sample Genesis core subsystems in the Vita benchmark" OFF)
 if (PLATFORM_VITA AND OPTION_PGEN_BENCHMARK)
     target_compile_definitions(${PROJECT_NAME} PRIVATE PGEN_BENCHMARK)
     target_link_options(${PROJECT_NAME} PRIVATE
@@ -129,6 +130,12 @@ if (PLATFORM_VITA AND OPTION_PGEN_BENCHMARK)
             -Wl,--wrap=SDL_OpenAudioDevice)
     if (OPTION_CHD)
         target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=chd_read)
+    endif ()
+    if (OPTION_PGEN_CORE_PROFILE)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE PGEN_CORE_PROFILE)
+        target_link_options(${PROJECT_NAME} PRIVATE
+                -Wl,--wrap=m68k_run -Wl,--wrap=s68k_run
+                -Wl,--wrap=ssp1601_run -Wl,--wrap=render_line)
     endif ()
 endif ()
 

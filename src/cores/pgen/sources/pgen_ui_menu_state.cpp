@@ -4,24 +4,26 @@
 
 #include "skeleton/pemu.h"
 #include "pgen_ui_menu_state.h"
+#include <memory>
 
 extern "C" {
 #include "shared.h"
 }
 
 bool PGENUIStateMenu::loadStateCore(const char *path) {
-    bool ret = false;
-    const auto buf = (uint8_t *) malloc(STATE_SIZE);
-    const auto size = getUi()->getIo()->read(path, (char *) buf, STATE_SIZE);
-    if (size == STATE_SIZE) {
-        ret = state_load(buf);
-    }
+    auto io = getUi()->getIo();
+    const auto size = io->getSize(path);
+    if (size < 16 || size > STATE_SIZE) return false;
 
-    if (buf) {
-        free(buf);
-    }
+    std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[STATE_SIZE]{});
+    if (!buffer) return false;
 
-    return ret;
+    // Genesis Plus GX's loader has no size argument. Check the size for the running ROM.
+    if (size != STATE_SIZE && size != static_cast<size_t>(state_save(buffer.get()))) {
+        return false;
+    }
+    return io->read(path, reinterpret_cast<char *>(buffer.get()), size) == size
+        && state_load(buffer.get()) != 0;
 }
 
 bool PGENUIStateMenu::saveStateCore(const char *path) {

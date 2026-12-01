@@ -224,6 +224,8 @@ void PGENUiEmu::onUpdate() {
     if (!isPaused()) {
 #ifdef PGEN_BENCHMARK
         if (!pgen::benchmark::beginFrame(vdp_pal ? 50 : 60)) {
+            pause();
+            pgen::benchmark::verifyState(getUi());
             stop();
             getUi()->done = true;
             return;

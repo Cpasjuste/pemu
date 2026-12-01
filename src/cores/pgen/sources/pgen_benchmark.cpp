@@ -17,6 +17,7 @@ namespace {
         unsigned interval = 0, core = 0, audioSynth = 0, audioQueue = 0;
         unsigned render = 0, gpuWait = 0, swap = 0, presents = 0;
         unsigned chdTime = 0, chdReads = 0, audioUnderruns = 0;
+        unsigned m68k = 0, s68k = 0, svp = 0, vdp = 0;
     };
 
     Frame frames[measuredFrames];
@@ -25,6 +26,20 @@ namespace {
     uint64_t previousStart = 0, renderStart = 0;
     std::atomic<unsigned> underruns{0};
     SDL_AudioCallback originalCallback = nullptr;
+
+#ifdef PGEN_CORE_PROFILE
+    template <typename Arg>
+    void sampleCall(void (*call)(Arg), Arg arg, unsigned &duration) {
+        // Detailed timings are for attribution, measured in one frame out of 16.
+        if (frameNumber > warmupFrames && frameNumber % 16 == 0) {
+            const auto start = pgen::benchmark::now();
+            call(arg);
+            duration += pgen::benchmark::now() - start;
+        } else {
+            call(arg);
+        }
+    }
+#endif
 
     void measuredAudioCallback(void *userdata, Uint8 *stream, int len) {
         auto *audio = static_cast<c2d::SDL2Audio *>(userdata);
@@ -41,12 +56,13 @@ namespace {
         FILE *file = std::fopen("ux0:/data/pgen/benchmark.csv", "wb");
         if (!file) return;
         std::fputs("frame,fps,interval_us,core_us,audio_synth_us,audio_queue_us,render_us,gpu_wait_us,"
-                   "swap_us,presents,chd_us,chd_reads,audio_underruns\n", file);
+                   "swap_us,presents,chd_us,chd_reads,audio_underruns,m68k_us,s68k_us,svp_us,vdp_us\n", file);
         for (unsigned i = 0; i < measuredFrames; ++i) {
             const auto &f = frames[i];
-            std::fprintf(file, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", i + warmupFrames + 1,
+            std::fprintf(file, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", i + warmupFrames + 1,
                          fps, f.interval, f.core, f.audioSynth, f.audioQueue, f.render,
-                         f.gpuWait, f.swap, f.presents, f.chdTime, f.chdReads, f.audioUnderruns);
+                         f.gpuWait, f.swap, f.presents, f.chdTime, f.chdReads, f.audioUnderruns,
+                         f.m68k, f.s68k, f.svp, f.vdp);
         }
         std::fclose(file);
     }
@@ -90,11 +106,40 @@ void pgen::benchmark::setAudioTime(uint64_t synthUs, uint64_t queueUs) {
     current.audioQueue = queueUs;
 }
 
+void pgen::benchmark::verifyState(pemu::UiMain *ui) {
+    auto *menu = ui->getUiStateMenu();
+    const char *path = "ux0:/data/pgen/benchmark-state.gs0";
+    const char *shortPath = "ux0:/data/pgen/benchmark-short.gs0";
+    const auto original = work_ram[0];
+    const bool saved = menu->saveStateCore(path);
+    work_ram[0] ^= 0xff;
+    const bool loaded = saved && menu->loadStateCore(path) && work_ram[0] == original;
+    work_ram[0] = original;
+    const bool wroteShort = ui->getIo()->write(shortPath, STATE_VERSION, 16);
+    const bool rejectedShort = wroteShort && !menu->loadStateCore(shortPath) && work_ram[0] == original;
+    if (auto *file = std::fopen("ux0:/data/pgen/benchmark-state.txt", "wb")) {
+        std::fprintf(file, "saved=%d\nloaded=%d\nrejected_truncated=%d\n", saved, loaded, rejectedShort);
+        std::fclose(file);
+    }
+}
+
 extern "C" {
     void __real_vita2d_start_drawing();
     void __real_vita2d_end_drawing();
     void __real_vita2d_wait_rendering_done();
     void __real_vita2d_swap_buffers();
+
+#ifdef PGEN_CORE_PROFILE
+    void __real_m68k_run(unsigned);
+    void __real_s68k_run(unsigned);
+    void __real_ssp1601_run(int);
+    void __real_render_line(int);
+
+    void __wrap_m68k_run(unsigned cycles) { sampleCall(__real_m68k_run, cycles, current.m68k); }
+    void __wrap_s68k_run(unsigned cycles) { sampleCall(__real_s68k_run, cycles, current.s68k); }
+    void __wrap_ssp1601_run(int cycles) { sampleCall(__real_ssp1601_run, cycles, current.svp); }
+    void __wrap_render_line(int line) { sampleCall(__real_render_line, line, current.vdp); }
+#endif
 
     void __wrap_vita2d_start_drawing() {
         renderStart = pgen::benchmark::now();

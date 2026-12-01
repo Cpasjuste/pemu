@@ -9,6 +9,20 @@ using namespace pemu;
 
 PEMUUiMain *pemu_ui;
 
+#if defined(__VITA__) && defined(__PGEN__)
+static void releaseGraphics(UiMain *ui) {
+    // The Vita renderer shuts down GXM before its base destructor runs.
+    vita2d_wait_rendering_done();
+    for (auto *child : ui->getChilds()) {
+        if (child->getDeleteMode() == DeleteMode::Auto) delete child;
+    }
+    ui->setFont(nullptr);
+    auto *shaders = ui->getShaderList();
+    ui->setShaderList(nullptr);
+    delete shaders;
+}
+#endif
+
 int main(int argc, char **argv) {
     // command line game info
     Game game;
@@ -50,6 +64,9 @@ int main(int argc, char **argv) {
             game.romsPath = Utility::remove(argv[1], game.path);
         } else {
             printf("main: file provided as console argument does not exist (%s)\n", argv[1]);
+#if defined(__VITA__) && defined(__PGEN__)
+            releaseGraphics(pemu_ui);
+#endif
             delete (skin);
             delete (cfg);
             delete (pemu_ui);
@@ -84,6 +101,10 @@ int main(int argc, char **argv) {
         pemu_ui->flip();
     }
 
+#if defined(__VITA__) && defined(__PGEN__)
+    if (pemu_ui->getUiEmu()->isVisible()) pemu_ui->getUiEmu()->stop();
+    releaseGraphics(pemu_ui);
+#endif
     delete (skin);
     delete (cfg);
     delete (pemu_ui);
