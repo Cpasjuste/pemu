@@ -26,7 +26,8 @@ namespace {
             if (isPaused()) pause(0);
 
             const int samples = pgen::audioQueueLimit(frames, getChannels());
-            const int limit = pgen::audioQueueLimit(getSamples(), getChannels());
+            // PAL needs two callbacks of headroom to absorb host display pacing jitter.
+            const int limit = pgen::audioQueueLimit(2 * getSamples(), getChannels());
             while (isAvailable()) {
                 lock();
                 if (mode != LowLatency || getSampleBufferQueued() < limit) {
