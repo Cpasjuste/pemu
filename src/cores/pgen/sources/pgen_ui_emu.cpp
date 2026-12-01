@@ -5,6 +5,9 @@
 #include <memory>
 #include <zlib.h>
 #include "skeleton/pemu.h"
+#ifdef __VITA__
+#include "cross2d/skeleton/stb_image_write.h"
+#endif
 #include "pgen_audio.h"
 #include "pgen_benchmark.h"
 #include "pgen_config.h"
@@ -69,6 +72,28 @@ namespace {
         void updateScaling(bool vertical, bool flip) override {
             C2DUIVideo::updateScaling(vertical, flip);
             updateScanline();
+        }
+
+        int save(const std::string &path) override {
+            const auto rect = getTextureRect();
+            if (!m_pixels || rect.width <= 0 || rect.height <= 0) return 0;
+
+            std::vector<uint8_t> rgb(static_cast<size_t>(rect.width) * rect.height * 3);
+            auto *out = rgb.data();
+            // The Vita video texture pitch reflects its backing storage, including cropped columns.
+            for (int y = 0; y < rect.height; ++y) {
+                const auto *row = reinterpret_cast<const uint16_t *>(m_pixels + (rect.top + y) * m_pitch)
+                    + rect.left;
+                for (int x = 0; x < rect.width; ++x) {
+                    const unsigned red = row[x] >> 11;
+                    const unsigned green = (row[x] >> 5) & 63;
+                    const unsigned blue = row[x] & 31;
+                    *out++ = (red << 3) | (red >> 2);
+                    *out++ = (green << 2) | (green >> 4);
+                    *out++ = (blue << 3) | (blue >> 2);
+                }
+            }
+            return stbi_write_png(path.c_str(), rect.width, rect.height, 3, rgb.data(), rect.width * 3);
         }
 
     private:
